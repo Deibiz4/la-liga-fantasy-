@@ -160,6 +160,12 @@ class FantasyClient:
         return self.post(self._cmp(f"/league/{league_id}/market/sell?x-lang=es"),
                          {"playerId": player_id, "salePrice": sale_price})
 
+    def listing_offers(self, league_id, player_team_id):
+        """Offers received on one of your listed players (keyed by playerTeamId).
+        The market payload only carries `numberOfOffers`, not the offers themselves."""
+        return self.get(self._cmp(
+            f"/league/{league_id}/playerTeam/{player_team_id}/offer?x-lang=es")) or []
+
     def accept_offer(self, league_id, market_id, offer_id, money):
         return self.post(self._cmp(
             f"/league/{league_id}/market/{market_id}/offer/{offer_id}/accept?x-lang=es"),

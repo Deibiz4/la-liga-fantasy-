@@ -23,12 +23,16 @@ class _Client:
     def __init__(self, market=()):
         self._market = list(market)
         self.listed, self.accepted = [], []
+        self.offers_by_ptid = {}
 
     def market(self, lid):
         return self._market
 
     def sell_player(self, lid, pid, price):
         self.listed.append((pid, price))
+
+    def listing_offers(self, lid, ptid):
+        return self.offers_by_ptid.get(ptid, [])
 
     def accept_offer(self, lid, mid, oid, money):
         self.accepted.append((mid, oid, money))
@@ -114,6 +118,19 @@ class FlipLifecycle(unittest.TestCase):
         with mock.patch("fantasybot.sources.market_trends.trends_index", return_value={}):
             execute.sync_sells(client, "L", "T", team, None, dry_run=False, chat_id=7)
         self.assertEqual(client.listed, [("pta", 1_100_000)])
+
+    def test_fetches_offers_when_market_only_counts_them(self):
+        # Real API: the market item has numberOfOffers but no offer list.
+        item = {"id": "mk", "sellerTeam": {"id": "T"}, "numberOfOffers": 2,
+                "playerTeam": {"playerTeamId": "pt9"},
+                "playerMaster": {"id": "z", "nickname": "Z", "marketValue": 1_000_000}}
+        client = _Client([item])
+        client.offers_by_ptid["pt9"] = [
+            {"id": "o1", "money": 1_030_000, "status": "pending"},
+            {"id": "o2", "money": 1_090_000, "status": "expired"}]
+        with mock.patch("fantasybot.sources.market_trends.trends_index", return_value={}):
+            execute.sync_sells(client, "L", "T", {"players": []}, None, dry_run=False)
+        self.assertEqual(client.accepted, [("mk", "o1", 1_030_000)])
 
     def test_sold_flip_is_forgotten(self):
         state.save_flips({"gone": {"buy_price": 1, "bought_at": 0, "target_pct": 3}}, 5)

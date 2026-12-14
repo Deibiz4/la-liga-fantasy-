@@ -56,6 +56,30 @@ def save_flips(flips: dict, chat_id: int | None = None):
     _write(os.path.join(STATE_DIR, f"flips_{chat_id or 'default'}.json"), flips)
 
 
+def load_listings(chat_id: int | None = None) -> dict:
+    """When each of our players was first seen on sale: {player_id: first_seen_ts}.
+    Survives relisting (keyed by player, not market id) so the wait keeps counting."""
+    return _read(os.path.join(STATE_DIR, f"listings_{chat_id or 'default'}.json"), {})
+
+
+def save_listings(listings: dict, chat_id: int | None = None):
+    _write(os.path.join(STATE_DIR, f"listings_{chat_id or 'default'}.json"), listings)
+
+
+OFFER_LOG_MAX = 500
+
+
+def load_offer_log(chat_id: int | None = None) -> list:
+    """Offers received on our listings: [{id, ts, player_id, value, money}]. Used to
+    learn how LaLiga's market offers sit relative to the player's value."""
+    return _read(os.path.join(STATE_DIR, f"offers_{chat_id or 'default'}.json"), [])
+
+
+def save_offer_log(log: list, chat_id: int | None = None):
+    _write(os.path.join(STATE_DIR, f"offers_{chat_id or 'default'}.json"),
+           log[-OFFER_LOG_MAX:])
+
+
 # --- last-minute bid plan (targets a cron job will close out at market close) ---
 def load_bid_plan() -> list:
     """Bid targets for market close: [{market_id, max_bid}]."""

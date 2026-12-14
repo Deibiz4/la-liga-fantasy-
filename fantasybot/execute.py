@@ -161,9 +161,26 @@ def _seller_id(item):
     return str((item.get("sellerTeam") or item.get("team") or {}).get("id"))
 
 
-def _best_offer(item):
-    offers = [o for o in (item.get("bids") or item.get("offers") or [])
-              if o.get("id") and (o.get("money") or o.get("amount") or o.get("offerMoney"))]
+def _listing_offers(client, league_id, item):
+    """Offers on one of our listings. The market item only says how many there are
+    (`numberOfOffers`); the offers themselves come from the playerTeam offer endpoint."""
+    inline = item.get("bids") or item.get("offers")
+    if inline:
+        return inline
+    ptid = (item.get("playerTeam") or {}).get("playerTeamId")
+    if not (item.get("numberOfOffers") and ptid and hasattr(client, "listing_offers")):
+        return []
+    try:
+        return client.listing_offers(league_id, ptid) or []
+    except Exception as e:
+        logger.warning("Fetching offers for listing %s failed: %s", item.get("id"), e)
+        return []
+
+
+def _best_offer(offers):
+    offers = [o for o in (offers or [])
+              if o.get("id") and o.get("status", "pending") == "pending"
+              and (o.get("money") or o.get("amount") or o.get("offerMoney"))]
     return max(offers, key=lambda o: o.get("money") or o.get("amount") or o.get("offerMoney"),
                default=None)
 
@@ -172,10 +189,11 @@ def sync_sells(client, league_id, team_id, team, best, dry_run=True, chat_id=Non
     """Lists players to sell and accepts offers on our listings.
 
     Sells: flips that hit their target or expired (see `sell.flip_exits`), plus the
-    standard non-XI candidates (transfer risk / falling value). Offers: only the BEST
-    one per listing, and only at or above the player's current value — we never sell
-    below what he's worth.
+    standard non-XI candidates (transfer risk / falling value). Offers: the BEST one
+    per listing, accepted when it beats the offer we'd expect tomorrow given the
+    player's value trend (see `sell.offer_threshold`).
     """
+    from .matching import match_name
     from .sources.market_trends import trends_index
     from .strategy import sell as sell_mod
 
@@ -189,7 +207,8 @@ def sync_sells(client, league_id, team_id, team, best, dry_run=True, chat_id=Non
 
     candidates = sell_mod.flip_exits(team, best, flips)
     seen = {str(c["player_id"]) for c in candidates}
-    candidates += [c for c in sell_mod.sell_candidates(team, best, trends_index())
+    tindex = trends_index()
+    candidates += [c for c in sell_mod.sell_candidates(team, best, tindex)
                    if str(c["player_id"]) not in seen]
 
     market = client.market(league_id) or []
@@ -215,19 +234,37 @@ def sync_sells(client, league_id, team_id, team, best, dry_run=True, chat_id=Non
                         detail=c["reason"])
         listed.append(c)
 
+    now = time.time()
+    listings = {pid: ts for pid, ts in state.load_listings(chat_id).items() if pid in squad}
+    offer_log = state.load_offer_log(chat_id)
+    logged = {o.get("id") for o in offer_log}
+    gap = sell_mod.offer_gap(offer_log)
+
     for item in mine:
         pm = item.get("playerMaster") or {}
-        offer = _best_offer(item)
+        pid = str(pm.get("id"))
+        listings.setdefault(pid, now)
+        offers = _listing_offers(client, league_id, item)
+        value = pm.get("marketValue") or item.get("salePrice") or 0
+        for o in offers:
+            m = o.get("money") or o.get("amount") or o.get("offerMoney")
+            if o.get("id") and o["id"] not in logged and m and value:
+                offer_log.append({"id": o["id"], "ts": int(now), "player_id": pid,
+                                  "value": value, "money": m})
+                logged.add(o["id"])
+        offer = _best_offer(offers)
         if not offer:
-            if item.get("numberOfOffers"):
-                logger.warning("Listing %s has %s offer(s) but the market item carries "
-                               "no offer list; can't accept it", item.get("id"),
-                               item.get("numberOfOffers"))
             continue
         money = offer.get("money") or offer.get("amount") or offer.get("offerMoney")
-        if money < (pm.get("marketValue") or item.get("salePrice") or 0):
-            continue
+        trend = match_name(pm.get("nickname", ""), pm.get("name", ""), tindex)
+        daily = sell_mod.daily_change(trend)
+        days_listed = (now - listings[pid]) / 86400
+        threshold = sell_mod.offer_threshold(value, daily, days_listed, gap)
         nombre = pm.get("nickname") or pm.get("name") or "Jugador"
+        if money < threshold:
+            logger.info("Holding %s: offer %s < %.0f (value %s, %+.1f%%/day, %.1f days)",
+                        nombre, money, threshold, value, daily * 100, days_listed)
+            continue
         if not dry_run:
             try:
                 client.accept_offer(league_id, item.get("id"), offer["id"], money)
@@ -237,6 +274,9 @@ def sync_sells(client, league_id, team_id, team, best, dry_run=True, chat_id=Non
             events.emit("sale", f"Sold {nombre} for {money:,}")
         accepted.append({"nombre": nombre, "money": money})
 
+    if not dry_run:
+        state.save_listings(listings, chat_id)
+        state.save_offer_log(offer_log, chat_id)
     return {"action": "sells", "listed": listed, "accepted": accepted,
             "applied": not dry_run}
 
