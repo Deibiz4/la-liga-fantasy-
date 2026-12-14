@@ -49,6 +49,7 @@ def sell_candidates(team, best, trends_index, falling_threshold=FALLING_THRESHOL
         out.append({
             "nombre": pm.get("nickname") or pm.get("name"),
             "player_id": pm.get("id"),
+            "player_team_id": ptid,  # the id the sell endpoint expects
             "pos": POS.get(pm.get("positionId"), "?"),
             "valor": valor,
             "sale_price": round(valor),  # fair price for a quick sale
@@ -89,6 +90,7 @@ def flip_exits(team, best, flips, now=None):
         out.append({
             "nombre": pm.get("nickname") or pm.get("name"),
             "player_id": pm.get("id"),
+            "player_team_id": p.get("playerTeamId") or pm["id"],
             "pos": POS.get(pm.get("positionId"), "?"),
             "valor": valor,
             "sale_price": round(valor),

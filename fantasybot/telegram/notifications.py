@@ -520,7 +520,7 @@ def _check_auto_bids(bot, chat_id: int, client, lid: Any, tid: Any, team_data: D
                     lines.append(f"  • {c}")
             bot.send_message(chat_id, "\n".join(lines))
     except Exception as e:
-        logger.debug("Error in auto-bids for %d: %s", chat_id, e)
+        logger.warning("Error in auto-bids for %d: %s", chat_id, e)
 
 
 def _check_auto_sells(bot, chat_id: int, client, lid: Any, tid: Any, team_data: Dict[str, Any]):
@@ -547,5 +547,5 @@ def _check_auto_sells(bot, chat_id: int, client, lid: Any, tid: Any, team_data: 
                     lines.append(f"  • <b>{o['nombre']}</b> vendido por {o['money']:,} € 💰")
             bot.send_message(chat_id, "\n".join(lines))
     except Exception as e:
-        logger.debug("Error in auto-sells for %d: %s", chat_id, e)
+        logger.warning("Error in auto-sells for %d: %s", chat_id, e)
 

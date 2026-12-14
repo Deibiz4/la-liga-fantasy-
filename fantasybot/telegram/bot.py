@@ -1154,7 +1154,7 @@ class TelegramBot:
             pm = target.get("playerMaster", {})
             price = pm.get("marketValue") or 1000000
             name = pm.get("nickname") or pm.get("name") or "Jugador"
-            client.sell_player(lid, player_id, price)
+            client.sell_player(lid, target.get("playerTeamId") or player_id, price)
             text = (
                 f"✅ <b>¡Jugador Puesto en Venta!</b>\n\n"
                 f"Has listado a <b>{name}</b> en el mercado oficial por <b>{price:,} €</b>. 🏷"

@@ -10,11 +10,14 @@ Everything runs through `dry_run`: if True, it only returns the PLAN without
 touching anything.
 """
 
+import logging
 import time
 
 from . import events, state
 from .strategy import flip
 from .strategy.lineup import payload_ids
+
+logger = logging.getLogger("fantasybot.execute")
 
 
 def apply_lineup(client, team_id, best, current_ids, dry_run=True):
@@ -152,6 +155,12 @@ def _record_won_flips(team, bids, chat_id, dry_run):
     return won
 
 
+def _seller_id(item):
+    """Team that listed a market item. The real API sends it as `sellerTeam`; `team`
+    is kept as a fallback for older payloads/tests."""
+    return str((item.get("sellerTeam") or item.get("team") or {}).get("id"))
+
+
 def _best_offer(item):
     offers = [o for o in (item.get("bids") or item.get("offers") or [])
               if o.get("id") and (o.get("money") or o.get("amount") or o.get("offerMoney"))]
@@ -184,7 +193,7 @@ def sync_sells(client, league_id, team_id, team, best, dry_run=True, chat_id=Non
                    if str(c["player_id"]) not in seen]
 
     market = client.market(league_id) or []
-    mine = [m for m in market if str((m.get("team") or {}).get("id")) == str(team_id)]
+    mine = [m for m in market if _seller_id(m) == str(team_id)]
     on_market = {str((m.get("playerMaster") or {}).get("id")) for m in mine}
 
     listed, accepted = [], []
@@ -193,8 +202,14 @@ def sync_sells(client, league_id, team_id, team, best, dry_run=True, chat_id=Non
             continue
         if not dry_run:
             try:
-                client.sell_player(league_id, c["player_id"], c["sale_price"])
-            except Exception:
+                # The sell endpoint wants the squad entry id (playerTeamId), not the
+                # playerMaster id: with the latter LaLiga rejects every listing.
+                client.sell_player(league_id, c.get("player_team_id") or c["player_id"],
+                                   c["sale_price"])
+            except Exception as e:
+                logger.warning("Listing %s failed: %s", c["nombre"], e)
+                events.emit("sell", f"Listing {c['nombre']} failed", detail=str(e),
+                            status="error")
                 continue
             events.emit("sell", f"Listed {c['nombre']} for {c['sale_price']:,}",
                         detail=c["reason"])
@@ -204,6 +219,10 @@ def sync_sells(client, league_id, team_id, team, best, dry_run=True, chat_id=Non
         pm = item.get("playerMaster") or {}
         offer = _best_offer(item)
         if not offer:
+            if item.get("numberOfOffers"):
+                logger.warning("Listing %s has %s offer(s) but the market item carries "
+                               "no offer list; can't accept it", item.get("id"),
+                               item.get("numberOfOffers"))
             continue
         money = offer.get("money") or offer.get("amount") or offer.get("offerMoney")
         if money < (pm.get("marketValue") or item.get("salePrice") or 0):
@@ -212,7 +231,8 @@ def sync_sells(client, league_id, team_id, team, best, dry_run=True, chat_id=Non
         if not dry_run:
             try:
                 client.accept_offer(league_id, item.get("id"), offer["id"], money)
-            except Exception:
+            except Exception as e:
+                logger.warning("Accepting offer on %s failed: %s", nombre, e)
                 continue
             events.emit("sale", f"Sold {nombre} for {money:,}")
         accepted.append({"nombre": nombre, "money": money})

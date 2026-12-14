@@ -83,7 +83,7 @@ class FlipLifecycle(unittest.TestCase):
         self.assertEqual(sell.flip_exits(team, best, flips), [])
 
     def test_accepts_only_best_offer_at_value(self):
-        item = {"id": "mk", "team": {"id": "T"},
+        item = {"id": "mk", "sellerTeam": {"id": "T"},
                 "playerMaster": {"id": "z", "nickname": "Z", "marketValue": 1_000_000},
                 "offers": [{"id": "o1", "money": 990_000}, {"id": "o2", "money": 1_050_000},
                            {"id": "o3", "money": 1_010_000}]}
@@ -94,13 +94,26 @@ class FlipLifecycle(unittest.TestCase):
         self.assertEqual(len(res["accepted"]), 1)
 
     def test_rejects_offer_below_value(self):
-        item = {"id": "mk", "team": {"id": "T"},
+        item = {"id": "mk", "sellerTeam": {"id": "T"},
                 "playerMaster": {"id": "z", "nickname": "Z", "marketValue": 1_000_000},
                 "offers": [{"id": "o1", "money": 960_000}]}
         client = _Client([item])
         with mock.patch("fantasybot.sources.market_trends.trends_index", return_value={}):
             execute.sync_sells(client, "L", "T", {"players": []}, None, dry_run=False)
         self.assertEqual(client.accepted, [])
+
+    def test_lists_with_player_team_id_and_skips_already_listed(self):
+        # LaLiga's sell endpoint wants the squad entry id (playerTeamId); own listings
+        # are recognised by `sellerTeam`, so an already-listed player isn't re-listed.
+        team = {"players": [_player("a", 1_100_000), _player("b", 900_000)]}
+        state.save_flips({"a": {"buy_price": 1_000_000, "bought_at": 0, "target_pct": 3},
+                          "b": {"buy_price": 800_000, "bought_at": 0, "target_pct": 3}}, 7)
+        listed_b = {"id": "mk", "sellerTeam": {"id": "T"},
+                    "playerMaster": {"id": "b", "marketValue": 900_000}}
+        client = _Client([listed_b])
+        with mock.patch("fantasybot.sources.market_trends.trends_index", return_value={}):
+            execute.sync_sells(client, "L", "T", team, None, dry_run=False, chat_id=7)
+        self.assertEqual(client.listed, [("pta", 1_100_000)])
 
     def test_sold_flip_is_forgotten(self):
         state.save_flips({"gone": {"buy_price": 1, "bought_at": 0, "target_pct": 3}}, 5)
